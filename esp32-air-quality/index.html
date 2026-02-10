@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>My Location Air Quality Heatmap</title>
+
+  <!-- Leaflet CSS -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      font-family: 'Poppins', sans-serif;
+      background: radial-gradient(circle at 30% 20%, #fffaf6, #ffe6cc);
+      overflow: hidden;
+    }
+
+    /* Floating particles effect */
+    body::before {
+      content: "";
+      position: fixed;
+      top: 0; left: 0;
+      width: 100%; height: 100%;
+      background-image: radial-gradient(rgba(255, 255, 255, 0.3) 1px, transparent 1px);
+      background-size: 80px 80px;
+      animation: floatDust 60s linear infinite;
+      z-index: 0;
+      opacity: 0.5;
+      pointer-events: none;
+    }
+
+    @keyframes floatDust {
+      from { background-position: 0 0; }
+      to { background-position: 1000px 1000px; }
+    }
+
+    #map { height: 100vh; width: 100%; z-index: 1; }
+
+    /* Navbar/controls */
+    .controls {
+      position: absolute;
+      top: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      gap: 12px;
+      background: rgba(30, 30, 40, 0.85);
+      backdrop-filter: blur(15px) saturate(180%);
+      border-radius: 20px;
+      padding: 14px 22px;
+      box-shadow: 0 8px 20px rgba(0,0,0,0.35);
+      border: 1px solid rgba(255,120,200,0.3);
+      z-index: 1000;
+      animation: fadeInDown 1s ease forwards;
+    }
+
+    @keyframes fadeInDown {
+      from { opacity: 0; transform: translate(-50%, -25px); }
+      to { opacity: 1; transform: translate(-50%, 0); }
+    }
+
+    .controls button.nav-btn {
+      padding: 10px 20px;
+      border: none;
+      border-radius: 12px;
+      background: linear-gradient(135deg, #ff5fa8, #ff8c42);
+      color: #fff;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.3s ease;
+      box-shadow: 0 3px 8px rgba(255,95,168,0.5);
+    }
+
+    .controls button.nav-btn:hover {
+      transform: translateY(-3px) scale(1.08);
+      box-shadow: 0 6px 14px rgba(255,95,168,0.7);
+      background: linear-gradient(135deg, #ff8c42, #ff5fa8);
+    }
+
+    .search-box {
+      padding: 10px 14px;
+      border: 2px solid #ff5fa8;
+      border-radius: 12px;
+      outline: none;
+      font-size: 15px;
+      width: 230px;
+      background: rgba(255,255,255,0.15);
+      color: #fff;
+      font-weight: 500;
+      backdrop-filter: blur(5px);
+      transition: all 0.3s ease;
+    }
+
+    .search-box::placeholder { color: rgba(255,255,255,0.6); }
+
+    .search-box:focus {
+      border-color: #ff8c42;
+      box-shadow: 0 0 10px rgba(255,95,168,0.6);
+    }
+
+    .leaflet-popup-content {
+      font-size: 14px;
+      font-weight: 500;
+      color: #333;
+      line-height: 1.5em;
+    }
+
+    .leaflet-tooltip {
+      background: rgba(255,255,255,0.85);
+      border-radius: 8px;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.1);
+      font-weight: 600;
+      color: #111;
+      padding: 5px 10px;
+    }
+
+    /* Loading overlay */
+    .loading {
+      position: absolute;
+      top: 50%; left: 50%;
+      transform: translate(-50%, -50%);
+      background: rgba(255,255,255,0.9);
+      padding: 25px 40px;
+      border-radius: 14px;
+      box-shadow: 0 6px 18px rgba(0,0,0,0.25);
+      font-weight: 600;
+      color: #333;
+      font-size: 16px;
+      z-index: 2000;
+      display: none;
+      animation: fadeIn 0.5s ease;
+    }
+
+    @keyframes fadeIn { from { opacity:0 } to { opacity:1 } }
+
+    /* Pulsing marker */
+    .pulse-marker {
+      width: 16px; height: 16px;
+      background: rgba(255,80,80,0.8);
+      border-radius: 50%;
+      position: relative;
+      box-shadow: 0 0 0 rgba(255,80,80,0.5);
+      animation: pulse 2s infinite;
+    }
+
+    @keyframes pulse {
+      0% { box-shadow:0 0 0 0 rgba(255,80,80,0.4); }
+      70% { box-shadow:0 0 0 15px rgba(255,80,80,0); }
+      100% { box-shadow:0 0 0 0 rgba(255,80,80,0); }
+    }
+  </style>
+</head>
+<body>
+
+  <div class="controls">
+    <input id="search" class="search-box" type="text" placeholder="🔍 Search a city..." />
+    <button class="nav-btn" onclick="searchCity()">Search</button>
+    <button class="nav-btn" onclick="locateUser(true)">My Location</button>
+    <button class="nav-btn" onclick="resetView()">↩ Reset</button>
+  </div>
+
+  <div id="map"></div>
+  <div class="loading" id="loading">🌎 Detecting your location...</div>
+
+  <!-- Leaflet JS -->
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet.heat/dist/leaflet-heat.js"></script>
+
+  <script>
+    const map = L.map('map', { zoomControl: false }).setView([22.0,79.0],5);
+    L.control.zoom({position:'bottomright'}).addTo(map);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution:'&copy; OpenStreetMap contributors' }).addTo(map);
+
+    let heatLayer = L.heatLayer([], {
+      radius: 25, blur: 20, maxZoom: 10,
+      gradient: {0.2:"#66cc33",0.4:"#ffff66",0.6:"#ff9933",0.8:"#ff6600",1.0:"#cc0000"}
+    }).addTo(map);
+
+    const loading = document.getElementById('loading');
+    window.onload = ()=>locateUser(false);
+
+    function resetView(){
+      map.flyTo([22.0,79.0],5,{duration:2});
+      heatLayer.setLatLngs([]);
+    }
+
+    function locateUser(showAlert){
+      loading.style.display='block';
+      if(navigator.geolocation){
+        navigator.geolocation.getCurrentPosition(pos=>{
+          loading.style.display='none';
+          const lat=pos.coords.latitude, lng=pos.coords.longitude;
+          const userAQI=Math.floor(250+Math.random()*250);
+          const prevAQI=userAQI-(Math.random()*50-25);
+          const change=((userAQI-prevAQI)/prevAQI*100).toFixed(1);
+          const changeText=change>0?`▲ Increased by ${change}%`:`▼ Decreased by ${Math.abs(change)}%`;
+
+          const heatPoints=[];
+          for(let i=0;i<100;i++){
+            const rLat=lat+(Math.random()-0.5)*0.3;
+            const rLng=lng+(Math.random()-0.5)*0.3;
+            heatPoints.push([rLat,rLng,userAQI/500]);
+          }
+          heatLayer.setLatLngs(heatPoints);
+
+          const pulseDiv=L.divIcon({html:'<div class="pulse-marker"></div>',className:'',iconSize:[16,16]});
+          L.marker([lat,lng],{icon:pulseDiv})
+            .addTo(map)
+            .bindTooltip(`<b>Your Location</b><br>PM2.5: ${userAQI}`,{direction:'top'})
+            .bindPopup(`<b>Your Location</b><br>PM2.5: ${userAQI}<br>Status:${userAQI>300?'Hazardous':userAQI>150?'Moderate':'Good'}<br>${changeText}`)
+            .openPopup();
+
+          map.flyTo([lat,lng],10,{duration:2.5,easeLinearity:0.3});
+          if(showAlert) alert("✅ Location found successfully!");
+        },()=>{
+          loading.style.display='none';
+          alert("❌ Unable to access your location.");
+        });
+      } else {
+        alert("Geolocation not supported by your browser.");
+      }
+    }
+
+    async function searchCity(){
+      const city=document.getElementById("search").value.trim();
+      if(!city) return alert("Please enter a city name!");
+
+      const url=`https://nominatim.openstreetmap.org/search?format=json&q=${city}, India`;
+      const data=await (await fetch(url)).json();
+      if(data.length===0){ alert("City not found!"); return; }
+
+      const lat=parseFloat(data[0].lat), lon=parseFloat(data[0].lon);
+      let aqi, prevAqi;
+
+      try {
+        const response = await fetch(`http://192.168.56.1:3000/latest/${city}`);
+        const json = await response.json();
+
+        if (json.latest) {
+          aqi = json.latest.pm25;
+          prevAqi = json.previous ? json.previous.pm25 : aqi;
+        } else {
+          alert("No real data found for this city, showing default AQI = 100");
+          aqi = 100; prevAqi = 90;
+        }
+      } catch (err) {
+        console.error("Error fetching AQI data:", err);
+        aqi = 100; prevAqi = 90;
+      }
+
+      const change=((aqi-prevAqi)/prevAqi*100).toFixed(1);
+      const changeText=change>0?`▲ Increased by ${change}%`:`▼ Decreased by ${Math.abs(change)}%`;
+
+      const heatPoints=[];
+      for(let i=0;i<80;i++){
+        const rLat=lat+(1,Math.random()-0.5)*0.3;
+        const rLng=lon+(1,Math.random()-0.5)*0.3;
+        heatPoints.push([rLat,rLng,aqi/500]);
+      }
+
+      heatLayer.setLatLngs(heatPoints);
+      L.circleMarker([lat,lon],{
+        radius:10,
+        color:'#ff3300',
+        fillColor:aqi>300?'#cc0000':aqi>150?'#ff9933':'#66cc33',
+        fillOpacity:0.8
+      })
+      .addTo(map)
+      .bindTooltip(`<b>${city}</b><br>PM2.5: ${aqi}`,{direction:'top'})
+      .bindPopup(`<b>${city}</b><br>PM2.5: ${aqi}<br>Status:${aqi>300?'Hazardous':aqi>150?'Moderate':'Good'}<br>${changeText}`)
+      .openPopup();
+
+      map.flyTo([lat,lon],10,{duration:2});
+    }
+  </script>
+</body>
+</html>
